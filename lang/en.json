@@ -5,14 +5,21 @@
   "NMC.NoMovement": "No Movement",
   "NMC.CombatTurnMovement": "Combat Turn",
 
-  "NMC.MovementChanged": "Movement mode changed: ",
-  "NMC.CurrentMovement": "Current movement mode: ",
-  "NMC.MovementLimited": "Movement is currently restricted via Nik's Movement Control.",
+  "NMC.MovementChanged": "Movement mode changed: {mode}",
+  "NMC.CurrentMovement": "Current movement mode: {mode}",
+
+  "NMC.Warning.MovementLocked": "Token movement is currently locked by the GM.",
+  "NMC.Warning.NotYourTurn": "Only the active combatant can move right now.",
+  "NMC.Warning.NoPermission": "You don't have permission to change the movement mode.",
 
   "NMC.ToggleMovement": "Toggle Movement Restriction",
   "NMC.NoActiveCombat": "(no active combat)",
 
   "NMC.Keybinding.ToggleMovement": "Cycle Movement Mode",
+  "NMC.Keybinding.ToggleMovementBack": "Cycle Movement Mode Backwards",
+  "NMC.Keybinding.SetFree": "Set Free Movement",
+  "NMC.Keybinding.SetNone": "Set No Movement",
+  "NMC.Keybinding.SetCombat": "Set Combat Turn",
 
   "NMC.Settings.NotifyOnChange.Name": "Notify on Movement Change",
   "NMC.Settings.NotifyOnChange.Hint": "Display a notification to players when the movement mode changes.",
@@ -27,7 +34,7 @@
   "NMC.Settings.MovementOnCombatEnd.Hint": "Automatically set the movement mode when combat ends.",
 
   "NMC.Settings.AllowOwnedCombat.Name": "Allow Owned Tokens in Combat Turn",
-  "NMC.Settings.AllowOwnedCombat.Hint": "When in Combat Turn mode, allow all tokens owned by the same player(s) as the active combatant to move (e.g. familiars, mounts).",
+  "NMC.Settings.AllowOwnedCombat.Hint": "When in Combat Turn mode, players who own the active combatant can also move their other tokens (e.g. familiars, mounts).",
 
   "NMC.Settings.DefaultMovement.Name": "Default Movement on Load",
   "NMC.Settings.DefaultMovement.Hint": "The movement mode to set when the world is first loaded.",

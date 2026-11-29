@@ -5,17 +5,17 @@
  * Modes: Free Movement, No Movement, Combat Turn (active combatant only).
  * Automatically sets movement modes on combat start/end.
  *
- * Compatible with Foundry VTT V13 and V14.
+ * Requires Foundry VTT V14.
  */
 
 const MODULE_ID = "niks-movement-control";
 const SOCKET_NAME = `module.${MODULE_ID}`;
 
-const MOVEMENT_TYPE = {
+const MOVEMENT_TYPE = Object.freeze({
     FREE: "free",
     NONE: "none",
     COMBAT: "combat"
-};
+});
 
 const MOVEMENT_ICONS = {
     [MOVEMENT_TYPE.FREE]: "fa-solid fa-person-running",
@@ -27,6 +27,12 @@ const MOVEMENT_LABELS = {
     [MOVEMENT_TYPE.FREE]: "NMC.FreeMovement",
     [MOVEMENT_TYPE.NONE]: "NMC.NoMovement",
     [MOVEMENT_TYPE.COMBAT]: "NMC.CombatTurnMovement"
+};
+
+/** Why a movement is blocked, mapped to the warning shown to the player. */
+const BLOCK_WARNINGS = {
+    [MOVEMENT_TYPE.NONE]: "NMC.Warning.MovementLocked",
+    [MOVEMENT_TYPE.COMBAT]: "NMC.Warning.NotYourTurn"
 };
 
 /** How the toolbar button is shown to players. */
@@ -46,34 +52,55 @@ const BLOCK_WARNING_COOLDOWN = 2000;
 const log = (...args) => console.log(`${MODULE_ID} |`, ...args);
 const i18n = (key) => game.i18n.localize(key);
 const setting = (key) => game.settings.get(MODULE_ID, key);
-const getMovement = () => setting("movement") || MOVEMENT_TYPE.FREE;
-const movementLabel = (movement) => i18n(MOVEMENT_LABELS[movement] || MOVEMENT_LABELS[MOVEMENT_TYPE.FREE]);
+const getMovement = () => setting("movement");
+const isMovementType = (movement) => Object.values(MOVEMENT_TYPE).includes(movement);
+const movementLabel = (movement) => i18n(MOVEMENT_LABELS[movement] ?? MOVEMENT_LABELS[MOVEMENT_TYPE.FREE]);
 
-/** Combat Turn mode is selected but there is no started combat on this client's scene (acts as Free Movement). */
-const isCombatModeInactive = () => (getMovement() === MOVEMENT_TYPE.COMBAT) && !game.combats?.active?.started;
+/**
+ * The started, active combat that applies to a scene (or an unlinked combat, which applies everywhere).
+ * Unlike game.combats.active this does not depend on the scene this client is viewing.
+ * @param {Scene|null} scene
+ * @returns {Combat|undefined}
+ */
+const startedCombatFor = (scene) => game.combats.find(c => c.active && c.started && (!c.scene || (c.scene === scene)));
+
+/** Whether any combat is running, on any scene. */
+const hasStartedCombat = () => game.combats.some(c => c.active && c.started);
+
+/**
+ * Combat Turn mode is selected but no combat is running (acts as Free Movement).
+ * GMs see whether a combat runs anywhere; players whether one runs on the scene they are viewing.
+ */
+function isCombatModeInactive() {
+    if (getMovement() !== MOVEMENT_TYPE.COMBAT) return false;
+    return game.user.isGM ? !hasStartedCombat() : !startedCombatFor(canvas.scene ?? null);
+}
+
+/** Whether this user may change the movement mode (it is stored in a world setting). */
+const canChangeMovement = () => game.user.isGM && game.user.can("SETTINGS_MODIFY");
+
+const refreshControls = () => ui.controls?.render({ reset: true });
 
 /** Re-render the toolbar when combat state changes while in Combat Turn mode (updates the inactive state). */
 function refreshCombatIndicator() {
-    if (getMovement() === MOVEMENT_TYPE.COMBAT) ui.controls?.render({ reset: true });
+    if (getMovement() === MOVEMENT_TYPE.COMBAT) refreshControls();
 }
 
 /** Timestamp of the last "movement blocked" warning shown on this client. */
 let lastBlockWarning = 0;
 
+/** Aborts the pointer listeners of a pending blocked drag (see watchBlockedDrag). */
+let blockedDragWatch = null;
+
 // ─── Settings Registration ─────────────────────────────────
 
 function registerSettings() {
     // Labels are i18n keys; Foundry localizes setting names, hints and choices itself
-    const movementChoices = {
-        [MOVEMENT_TYPE.FREE]: MOVEMENT_LABELS[MOVEMENT_TYPE.FREE],
-        [MOVEMENT_TYPE.NONE]: MOVEMENT_LABELS[MOVEMENT_TYPE.NONE],
-        [MOVEMENT_TYPE.COMBAT]: MOVEMENT_LABELS[MOVEMENT_TYPE.COMBAT]
-    };
+    const movementChoices = { ...MOVEMENT_LABELS };
     const movementOptions = {
         ...movementChoices,
         ignore: "NMC.Settings.Ignore"
     };
-    const refreshControls = () => ui.controls?.render({ reset: true });
 
     // Hidden setting: current global movement mode (validated against the known modes)
     game.settings.register(MODULE_ID, "movement", {
@@ -114,7 +141,7 @@ function registerSettings() {
         hint: "NMC.Settings.MovementOnCombatStart.Hint",
         scope: "world",
         config: true,
-        default: MOVEMENT_TYPE.FREE,
+        default: MOVEMENT_TYPE.COMBAT,
         type: String,
         choices: movementOptions
     });
@@ -146,7 +173,7 @@ function registerSettings() {
         onChange: refreshControls
     });
 
-    // Allow owned tokens to move during combat turn
+    // Allow the active combatant's owner to move their other tokens during the combat turn
     game.settings.register(MODULE_ID, "allow-owned-combat", {
         name: "NMC.Settings.AllowOwnedCombat.Name",
         hint: "NMC.Settings.AllowOwnedCombat.Hint",
@@ -175,17 +202,29 @@ function registerSettings() {
         default: true,
         type: Boolean
     });
+}
 
-    // Register keybinding to cycle movement mode
-    game.keybindings.register(MODULE_ID, "toggle-movement", {
-        name: "NMC.Keybinding.ToggleMovement",
-        editable: [{ key: "KeyM", modifiers: [foundry.helpers.interaction.KeyboardManager.MODIFIER_KEYS.ALT] }],
+function registerKeybindings() {
+    const { ALT, SHIFT } = foundry.helpers.interaction.KeyboardManager.MODIFIER_KEYS;
+    const register = (action, name, editable, onDown) => game.keybindings.register(MODULE_ID, action, {
+        name,
+        editable,
         restricted: true,
         onDown: () => {
-            cycleMovementMode();
+            onDown();
             return true;
         }
     });
+
+    register("toggle-movement", "NMC.Keybinding.ToggleMovement",
+        [{ key: "KeyM", modifiers: [ALT] }], () => cycleMovementMode());
+    register("toggle-movement-back", "NMC.Keybinding.ToggleMovementBack",
+        [{ key: "KeyM", modifiers: [ALT, SHIFT] }], () => cycleMovementMode(true));
+
+    // One unbound keybinding per mode, to switch directly
+    register("set-free", "NMC.Keybinding.SetFree", [], () => changeGlobalMovement(MOVEMENT_TYPE.FREE));
+    register("set-none", "NMC.Keybinding.SetNone", [], () => changeGlobalMovement(MOVEMENT_TYPE.NONE));
+    register("set-combat", "NMC.Keybinding.SetCombat", [], () => changeGlobalMovement(MOVEMENT_TYPE.COMBAT));
 }
 
 // ─── Movement Logic ────────────────────────────────────────
@@ -197,58 +236,82 @@ function registerSettings() {
  * @returns {boolean} Whether movement should be blocked
  */
 function blockCombat(tokenDoc) {
-    const curCombat = game.combats.active;
-    // If no active combat, don't block — combat mode without combat acts as free
-    if (!curCombat?.started) return false;
+    const combat = startedCombatFor(tokenDoc.parent ?? null);
+    // No running combat on the token's scene: Combat Turn acts as Free Movement
+    if (!combat) return false;
 
-    const combatant = curCombat.combatant;
+    const combatant = combat.combatant;
     if (!combatant) return true;
 
     // Active combatant's token can always move
-    if (combatant.tokenId === tokenDoc.id && combatant.sceneId === tokenDoc.parent?.id) return false;
+    if ((combatant.tokenId === tokenDoc.id) && (combatant.sceneId === tokenDoc.parent?.id)) return false;
 
-    // Allow if any non-GM player owns both the active combatant and this token.
-    // testUserPermission respects default ownership and synthetic (unlinked) token actors.
+    // Allow if the moving user owns both the active combatant and this token (e.g. familiars, mounts).
+    // isOwner respects default ownership and synthetic (unlinked) token actors.
     if (setting("allow-owned-combat")) {
         const combatActor = combatant.actor;
         const tokenActor = tokenDoc.actor;
-        if (combatActor && tokenActor && game.users.some(u => !u.isGM
-            && combatActor.testUserPermission(u, "OWNER")
-            && tokenActor.testUserPermission(u, "OWNER"))) return false;
+        if (combatActor?.isOwner && tokenActor?.isOwner) return false;
     }
 
     return true;
 }
 
 /**
- * Check if a token is allowed to move, warning the player (throttled) if it is not.
- * GMs are never restricted. Players are blocked based on current movement mode.
+ * Why a token may not move right now.
+ * GMs are never restricted. Players are blocked based on the current movement mode.
  * @param {TokenDocument} tokenDoc - The token document being moved
- * @returns {boolean} Whether the movement is allowed
+ * @returns {string|null} The blocking movement mode (NONE or COMBAT), or null if the movement is allowed
  */
-function allowMovement(tokenDoc) {
-    if (game.user.isGM) return true;
-    if (!tokenDoc) return true;
-
+function getBlockReason(tokenDoc) {
+    if (game.user.isGM || !tokenDoc) return null;
     const movement = getMovement();
-
-    if (movement === MOVEMENT_TYPE.FREE) return true;
-
-    if (movement === MOVEMENT_TYPE.NONE ||
-        (movement === MOVEMENT_TYPE.COMBAT && blockCombat(tokenDoc))) {
-        const now = Date.now();
-        if (setting("warn-on-block") && (now - lastBlockWarning > BLOCK_WARNING_COOLDOWN)) {
-            ui.notifications.warn(i18n("NMC.MovementLimited"));
-            lastBlockWarning = now;
-        }
-        return false;
-    }
-
-    return true;
+    if (movement === MOVEMENT_TYPE.NONE) return MOVEMENT_TYPE.NONE;
+    if ((movement === MOVEMENT_TYPE.COMBAT) && blockCombat(tokenDoc)) return MOVEMENT_TYPE.COMBAT;
+    return null;
 }
 
 /**
- * Whether a pending movement changes the token's position or elevation.
+ * Warn the player that a movement was blocked (throttled).
+ * @param {string} reason - The blocking movement mode
+ */
+function warnBlocked(reason) {
+    if (!setting("warn-on-block")) return;
+    const now = Date.now();
+    if (now - lastBlockWarning <= BLOCK_WARNING_COOLDOWN) return;
+    lastBlockWarning = now;
+    ui.notifications.warn(i18n(BLOCK_WARNINGS[reason]));
+}
+
+/**
+ * Token#_canDrag runs on every left mouse-down on a controlled token, including plain clicks (selecting,
+ * double-clicking to open the sheet). Warn only once the pointer actually moves far enough to start a drag.
+ * @param {PIXI.FederatedPointerEvent} event - The mouse-down event
+ * @param {string} reason - The blocking movement mode
+ */
+function watchBlockedDrag(event, reason) {
+    blockedDragWatch?.abort();
+    blockedDragWatch = null;
+    if (!setting("warn-on-block")) return;
+    const x0 = event?.clientX;
+    const y0 = event?.clientY;
+    if (!Number.isFinite(x0) || !Number.isFinite(y0)) return;
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    const threshold = foundry.canvas.interaction.MouseInteractionManager.DEFAULT_DRAG_RESISTANCE_PX;
+    blockedDragWatch = controller;
+    window.addEventListener("pointermove", (e) => {
+        if (Math.hypot(e.clientX - x0, e.clientY - y0) < threshold) return;
+        controller.abort();
+        warnBlocked(reason);
+    }, { signal });
+    window.addEventListener("pointerup", () => controller.abort(), { signal });
+    window.addEventListener("pointercancel", () => controller.abort(), { signal });
+}
+
+/**
+ * Whether a pending movement changes the token's position, elevation or level.
  * Size/shape-only changes (e.g. via Token Config) also run through the movement pipeline
  * and are not restricted.
  * @param {TokenPreMovementOperation} movement - The pending movement
@@ -256,48 +319,63 @@ function allowMovement(tokenDoc) {
  */
 function isPositionalMovement(movement) {
     const { origin } = movement;
-    const moved = (w) => (w.x !== origin.x) || (w.y !== origin.y) || (w.elevation !== origin.elevation);
+    const moved = (w) => (w.x !== origin.x) || (w.y !== origin.y) || (w.elevation !== origin.elevation)
+        || (w.level !== origin.level);
     if (movement.destination && moved(movement.destination)) return true;
     // Also catch paths that leave and return to the origin
     return (movement.passed?.waypoints ?? []).some(moved) || (movement.pending?.waypoints ?? []).some(moved);
 }
 
 /**
- * Get the next movement mode in the cycle.
- * Combat Turn is only included in the cycle when combat is active.
+ * Get the next (or previous) movement mode in the cycle.
+ * Combat Turn is only included in the cycle while a combat is running.
  * @param {string} current - Current movement mode
+ * @param {boolean} [backwards=false] - Cycle in reverse order
  * @returns {string} Next movement mode
  */
-function getNextMovementMode(current) {
-    const hasCombat = game.combats?.active?.started;
-    switch (current) {
-        case MOVEMENT_TYPE.FREE: return MOVEMENT_TYPE.NONE;
-        case MOVEMENT_TYPE.NONE: return hasCombat ? MOVEMENT_TYPE.COMBAT : MOVEMENT_TYPE.FREE;
-        default: return MOVEMENT_TYPE.FREE;
-    }
+function getNextMovementMode(current, backwards = false) {
+    const cycle = [MOVEMENT_TYPE.FREE, MOVEMENT_TYPE.NONE];
+    if (hasStartedCombat()) cycle.push(MOVEMENT_TYPE.COMBAT);
+    const index = cycle.indexOf(current);
+    // Current mode not in the cycle (Combat Turn without combat): forwards goes to Free, backwards to No Movement
+    if (index === -1) return backwards ? MOVEMENT_TYPE.NONE : MOVEMENT_TYPE.FREE;
+    const step = backwards ? -1 : 1;
+    return cycle[(index + step + cycle.length) % cycle.length];
 }
 
 /**
  * Cycle to the next movement mode.
+ * @param {boolean} [backwards=false] - Cycle in reverse order
  */
-function cycleMovementMode() {
-    return changeGlobalMovement(getNextMovementMode(getMovement()));
+function cycleMovementMode(backwards = false) {
+    return changeGlobalMovement(getNextMovementMode(getMovement(), backwards));
 }
 
 /**
  * Change the global movement mode for all players.
  * The "movement" setting's onChange re-renders the scene controls on every client.
  * @param {string} movement - The new movement mode
- * @param {boolean} notify - Whether to display a notification
+ * @param {boolean} [notify=true] - Whether to display a notification
+ * @returns {Promise<boolean>} Whether the mode was changed
  */
 async function changeGlobalMovement(movement, notify = true) {
-    if (!Object.values(MOVEMENT_TYPE).includes(movement)) return;
-    if (getMovement() === movement) return;
+    if (!isMovementType(movement)) return false;
+    if (getMovement() === movement) return false;
+    if (!canChangeMovement()) {
+        ui.notifications.warn(i18n("NMC.Warning.NoPermission"));
+        return false;
+    }
 
     log("Changing global movement to:", movement);
-    await game.settings.set(MODULE_ID, "movement", movement);
+    try {
+        await game.settings.set(MODULE_ID, "movement", movement);
+    } catch (err) {
+        console.error(`${MODULE_ID} | Failed to change the movement mode`, err);
+        return false;
+    }
 
     if (notify) displayNotification(movement);
+    return true;
 }
 
 /**
@@ -305,7 +383,7 @@ async function changeGlobalMovement(movement, notify = true) {
  * @param {string} movement - The current movement mode
  */
 function showChangeNotification(movement) {
-    ui.notifications.info(i18n("NMC.MovementChanged") + movementLabel(movement));
+    ui.notifications.info(game.i18n.format("NMC.MovementChanged", { mode: movementLabel(movement) }));
 }
 
 /**
@@ -323,11 +401,14 @@ function displayNotification(movement) {
 // ─── Token._canDrag Patch (with libWrapper support) ────────
 
 function patchTokenCanDrag() {
-    const wrapperFn = function (wrapped, ...args) {
-        const result = wrapped(...args);
-        // Only check (and warn) when the drag would otherwise be possible
+    const wrapperFn = function (wrapped, user, event, ...args) {
+        const result = wrapped(user, event, ...args);
+        // Only check when the drag would otherwise be possible
         if (!result) return result;
-        return allowMovement(this.document);
+        const reason = getBlockReason(this.document);
+        if (!reason) return result;
+        watchBlockedDrag(event, reason);
+        return false;
     };
 
     if (game.modules.get("lib-wrapper")?.active) {
@@ -353,12 +434,39 @@ function patchTokenCanDrag() {
     log("Token._canDrag patched manually");
 }
 
+// ─── API ───────────────────────────────────────────────────
+
+function registerApi() {
+    game.modules.get(MODULE_ID).api = {
+        MOVEMENT_TYPE,
+        /** @returns {string} The current movement mode */
+        getMovement,
+        /**
+         * Set the movement mode (GM only).
+         * @param {string} movement - "free", "none" or "combat"
+         * @param {object} [options]
+         * @param {boolean} [options.notify=true] - Notify players
+         * @returns {Promise<boolean>} Whether the mode was changed
+         */
+        setMovement: (movement, { notify = true } = {}) => changeGlobalMovement(movement, notify),
+        /**
+         * Cycle to the next movement mode (GM only).
+         * @param {object} [options]
+         * @param {boolean} [options.backwards=false]
+         * @returns {Promise<boolean>} Whether the mode was changed
+         */
+        cycleMovement: ({ backwards = false } = {}) => cycleMovementMode(backwards)
+    };
+}
+
 // ─── Hooks ─────────────────────────────────────────────────
 
 Hooks.once("init", () => {
     log("Initializing");
     registerSettings();
+    registerKeybindings();
     patchTokenCanDrag();
+    registerApi();
 
     // Add cycling button to token controls
     Hooks.on("getSceneControlButtons", (controls) => {
@@ -375,13 +483,15 @@ Hooks.once("init", () => {
         tokenControls.tools[TOOL_NAME] = {
             name: TOOL_NAME,
             title: game.user.isGM ? `${i18n("NMC.ToggleMovement")}: ${label}` : label,
-            icon: MOVEMENT_ICONS[currentMovement] || MOVEMENT_ICONS[MOVEMENT_TYPE.FREE],
+            icon: MOVEMENT_ICONS[currentMovement] ?? MOVEMENT_ICONS[MOVEMENT_TYPE.FREE],
             order: Object.keys(tokenControls.tools).length,
             toggle: false,
             button: true,
-            onChange: () => {
-                if (game.user.isGM) cycleMovementMode();
-                else if (playerButton === PLAYER_BUTTON.BUTTON) ui.notifications.info(i18n("NMC.CurrentMovement") + label);
+            onChange: (event) => {
+                if (game.user.isGM) cycleMovementMode(!!event?.shiftKey);
+                else if (playerButton === PLAYER_BUTTON.BUTTON) {
+                    ui.notifications.info(game.i18n.format("NMC.CurrentMovement", { mode: label }));
+                }
             }
         };
     });
@@ -399,7 +509,9 @@ Hooks.once("init", () => {
 Hooks.once("ready", () => {
     // Listen for socket messages from GM
     game.socket.on(SOCKET_NAME, (data) => {
-        if (data?.action === "movementchange") showChangeNotification(data.movement);
+        if ((data?.action === "movementchange") && isMovementType(data.movement)) {
+            showChangeNotification(data.movement);
+        }
     });
 
     // Apply default movement mode on world load (primary GM only).
@@ -411,8 +523,8 @@ Hooks.once("ready", () => {
         if (setting("last-launch") === launchId) return;
         game.settings.set(MODULE_ID, "last-launch", launchId);
     }
-    if (game.combats.active?.started) {
-        // Combat is active — use the combat movement setting instead of the default
+    if (hasStartedCombat()) {
+        // Combat is running — use the combat movement setting instead of the default
         const movementOnCombat = setting("movement-on-combat-start");
         if (movementOnCombat !== "ignore") changeGlobalMovement(movementOnCombat, false);
     } else {
@@ -422,11 +534,14 @@ Hooks.once("ready", () => {
 
 // Block token movement for non-GM users. preMoveToken fires only on the client initiating the
 // movement and rejects it cleanly (no movement history recorded, movement continuation stopped).
-// It covers dragging, keyboard, ruler and API movement, including elevation changes.
+// It covers dragging, keyboard, ruler and API movement, including elevation and level changes.
 Hooks.on("preMoveToken", (document, movement) => {
     if (game.user.isGM) return;
     if (!isPositionalMovement(movement)) return;
-    if (!allowMovement(document)) return false;
+    const reason = getBlockReason(document);
+    if (!reason) return;
+    warnBlocked(reason);
+    return false;
 });
 
 // Auto-set movement when combat starts (primary GM only)
@@ -435,7 +550,7 @@ Hooks.on("updateCombat", (combat, delta) => {
 
     // Combat just started: round went from 0 to 1. Does not depend on the first turn index and is not
     // re-triggered when stepping back from round 2 into round 1.
-    if (delta.round === 1 && combat.started && combat.previous?.round === 0) {
+    if ((delta.round === 1) && combat.started && (combat.previous?.round === 0)) {
         const movementOnStart = setting("movement-on-combat-start");
         if (movementOnStart !== "ignore") changeGlobalMovement(movementOnStart);
     }

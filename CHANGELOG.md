@@ -1,5 +1,24 @@
 # Changelog
 
+## 14.6.0
+### Breaking
+- **Requires Foundry VTT V14.** Foundry V13 is no longer supported. Stay on 14.5.0 if you still play on V13.
+
+### Added
+- **Pick a mode directly:** new keybindings to set Free Movement, No Movement or Combat Turn (unbound by default, set them in Configure Controls).
+- **Cycle backwards:** Shift-click the toolbar button or press **Shift+Alt+M** to cycle the modes in reverse order. Switching from Combat Turn to No Movement no longer passes through Free Movement.
+- **Macro API:** `game.modules.get("niks-movement-control").api.setMovement("none")` (also `getMovement()` and `cycleMovement()`).
+
+### Changed
+- **Movement on Combat Start** now defaults to **Combat Turn**. Worlds where you picked a mode yourself keep it.
+- The "movement blocked" warning now says why: movement is locked by the GM, or it isn't your turn.
+- **Allow Owned Tokens in Combat Turn:** players can move their other tokens only if they themselves own the active combatant. Before, another player who co-owned the combatant could also move during that turn.
+
+### Fixed
+- Players no longer get the "movement restricted" warning when they just click their token (to select it or open the sheet). It now only appears when they actually try to drag it.
+- Moving a token to another scene level is now restricted like other movement.
+- Combat Turn now checks the combat on the token's own scene. A GM looking at another scene no longer sees the button dimmed with "(no active combat)" while combat is running, and Combat Turn stays in the cycle.
+
 ## 14.5.0
 ### Added
 - **French translation**: The module is now available in French, reviewed by Kameleau. Thank you!
