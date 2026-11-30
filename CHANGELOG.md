@@ -1,5 +1,9 @@
 # Changelog
 
+## 14.6.1
+### Changed
+- **French translation**: 3 texts whose English changed recently show in English until their updated French has been reviewed.
+
 ## 14.6.0
 ### Breaking
 - **Requires Foundry VTT V14.** Foundry V13 is no longer supported. Stay on 14.5.0 if you still play on V13.
