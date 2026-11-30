@@ -1,5 +1,8 @@
 # Nik's Movement Control
 
+[![Latest Downloads](https://img.shields.io/github/downloads/nschoenwald/niks-movement-control/latest/module.zip?label=latest%20downloads)](https://github.com/nschoenwald/niks-movement-control/releases/latest)
+[![Total Downloads](https://img.shields.io/github/downloads/nschoenwald/niks-movement-control/module.zip?label=total%20downloads)](https://github.com/nschoenwald/niks-movement-control/releases)
+
 A lightweight FoundryVTT module that gives GMs simple, effective control over player token movement. Inspired by Monk's TokenBar — stripped down to just movement restrictions, without any token bar, saving throws, XP, or loot features.
 
 ---
