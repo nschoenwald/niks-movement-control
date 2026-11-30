@@ -2,7 +2,7 @@
   "id": "niks-movement-control",
   "title": "Nik's Movement Control",
   "description": "<p>Simple movement restriction module for GMs. Toggle between Free Movement and No Movement for players via token controls. Automatically sets movement modes on combat start/end.</p>",
-  "version": "14.6.1",
+  "version": "14.6.2",
   "authors": [
     {
       "name": "nikolai.sw",
@@ -11,7 +11,7 @@
   ],
   "compatibility": {
     "minimum": "14",
-    "verified": "14",
+    "verified": "14.371",
     "maximum": "14"
   },
   "relationships": {

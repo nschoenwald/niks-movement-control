@@ -1,5 +1,9 @@
 # Changelog
 
+## 14.6.2
+### Changed
+- **Foundry 14.371**: Verified with Foundry 14.371. Nothing else changes.
+
 ## 14.6.1
 ### Changed
 - **French translation**: 3 texts whose English changed recently show in English until their updated French has been reviewed.
