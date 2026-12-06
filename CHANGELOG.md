@@ -1,5 +1,9 @@
 # Changelog
 
+## 14.6.3
+### Changed
+- **French translation**: Fully reviewed by Kameleau again: the new warnings and keybindings, and the movement mode messages, which now show the mode name again. Thank you!
+
 ## 14.6.2
 ### Changed
 - **Foundry 14.371**: Verified with Foundry 14.371. Nothing else changes.
